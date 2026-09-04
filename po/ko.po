@@ -49,12 +49,19 @@ msgstr "반고 활성화됨"
 msgid "Pangu disabled"
 msgstr "반고 비활성화됨"
 
+#: src/pangu.cpp
+msgid "Pangu is enabled."
+msgstr "반고가 활성화되었습니다."
+
+#: src/pangu.cpp
+msgid "Pangu is disabled."
+msgstr "반고가 비활성화되었습니다."
+
 #: src/pangu.h:47 src/pangu.cpp:56
 msgid "Pangu"
 msgstr "반고"
 
 #: src/pangu.conf.in:10
 msgid "Auto insert space between non-ASCII characters and ASCII characters"
-msgstr "비 ASCII 문자 입력 시 자동으로 공백 추가"
-
+msgstr "한중일 문자와 ASCII 문자 사이에 공백 자동 삽입"
 

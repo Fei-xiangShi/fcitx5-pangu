@@ -1,6 +1,6 @@
-# Fcitx5-Pangu
+# Fcitx5 Pangu
 
-[![License: GPL v2](https://img.shields.io/badge/License-GPL%20v2-blue.svg)](https://www.gnu.org/licenses/old-licenses/gpl-2.0.en.html)
+[![License: GPL-2.0-or-later](https://img.shields.io/badge/License-GPL--2.0--or--later-blue.svg)](LICENSES/GPL-2.0-or-later.txt)
 
 Fcitx5-Pangu 是一个 [Fcitx5](https://github.com/fcitx/fcitx5) 的扩展模块，它可以在中日韩文字与英文字母之间自动插入空格，让文字的排版更加美观。
 
@@ -20,40 +20,43 @@ Fcitx5-Pangu 是一个 [Fcitx5](https://github.com/fcitx/fcitx5) 的扩展模块
 
 ### 从源码编译
 
-需要的依赖:
+需要的依赖：
 
 - cmake >= 3.10
 - extra-cmake-modules
 - fcitx5
 - gettext
 
-```bash
-mkdir build
-cd build
-cmake -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_BUILD_TYPE=Release ..
-make
-sudo make install
+```sh
+cmake -S . -B build \
+  -DCMAKE_INSTALL_PREFIX=/usr \
+  -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+sudo cmake --install build
 ```
 
 ### Arch Linux
 
-可以从 AUR 安装:
+可以从 AUR 安装：
 
-```bash
+```sh
 yay -S fcitx5-pangu-git
 ```
+
+仓库中的 Arch Linux 打包脚本位于
+[`packaging/archlinux/PKGBUILD`](packaging/archlinux/PKGBUILD)。
 
 ## ⚙️ 配置
 
 1. 重启 Fcitx5 或重新加载配置
 2. 在 Fcitx5 配置工具中找到 "Pangu" 模块
-3. 可以设置:
+3. 可以设置：
    - 开关快捷键 (默认为 Ctrl+Shift+Space)
    - 自定义空格插入规则
 
 ## 🌏 本地化
 
-目前支持以下语言:
+目前支持以下语言：
 
 - 简体中文
 - 繁体中文

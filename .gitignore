@@ -1,16 +1,21 @@
-build*/
-.*
-!.git*
-.git/
-*.tar.*
-*.kdev4
+# Build output
+/build/
+/build-*/
+/cmake-build-*/
+/compile_commands.json
+
+# Editor and tooling files
+/.idea/
+/.vscode/
 *.kate-swp
+*.kdev4
 *.orig
-tags
-astyle.sh
-cscope.*
 *.part
-XF86keysym.h
-keysymdef.h
 *~
-.vscode
+/cscope.*
+/tags
+
+# Local/generated files
+/*.tar.*
+/XF86keysym.h
+/keysymdef.h

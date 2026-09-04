@@ -49,13 +49,20 @@ msgstr "盤古已啟用"
 msgid "Pangu disabled"
 msgstr "盤古已停用"
 
+#: src/pangu.cpp
+msgid "Pangu is enabled."
+msgstr "盤古已啟用。"
+
+#: src/pangu.cpp
+msgid "Pangu is disabled."
+msgstr "盤古已停用。"
+
 #: src/pangu.h:47 src/pangu.cpp:56
 msgid "Pangu"
 msgstr "盤古之白"
 
 #: src/pangu.conf.in:10
 msgid "Auto insert space between non-ASCII characters and ASCII characters"
-msgstr "在輸入非 ASCII 字符時，自動插入空格"
-
+msgstr "在中日韓文字與 ASCII 字元之間自動插入空格"
 
 

@@ -49,6 +49,14 @@ msgstr ""
 msgid "Pangu disabled"
 msgstr ""
 
+#: src/pangu.cpp
+msgid "Pangu is enabled."
+msgstr ""
+
+#: src/pangu.cpp
+msgid "Pangu is disabled."
+msgstr ""
+
 #: src/pangu.cpp:53 src/pangu.cpp:56
 msgid "Pangu"
 msgstr ""
@@ -56,4 +64,3 @@ msgstr ""
 #: src/pangu.conf.in:10
 msgid "Auto insert space between non-ASCII characters and ASCII characters"
 msgstr ""
-

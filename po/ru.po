@@ -49,12 +49,19 @@ msgstr "Паньгу включен"
 msgid "Pangu disabled"
 msgstr "Паньгу выключен"
 
+#: src/pangu.cpp
+msgid "Pangu is enabled."
+msgstr "Паньгу включён."
+
+#: src/pangu.cpp
+msgid "Pangu is disabled."
+msgstr "Паньгу выключен."
+
 #: src/pangu.h:47 src/pangu.cpp:56
 msgid "Pangu"
 msgstr "Паньгу"
 
 #: src/pangu.conf.in:10
 msgid "Auto insert space between non-ASCII characters and ASCII characters"
-msgstr "Автоматически добавлять пробелы при вводе не-ASCII символов"
-
+msgstr "Автоматически добавлять пробелы между символами CJK и ASCII"
 

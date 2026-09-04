@@ -49,13 +49,20 @@ msgstr "盤古が有効"
 msgid "Pangu disabled"
 msgstr "盤古が無効"
 
+#: src/pangu.cpp
+msgid "Pangu is enabled."
+msgstr "盤古が有効になりました。"
+
+#: src/pangu.cpp
+msgid "Pangu is disabled."
+msgstr "盤古が無効になりました。"
+
 #: src/pangu.h:47 src/pangu.cpp:56
 msgid "Pangu"
 msgstr "盤古の白"
 
 #: src/pangu.conf.in:10
 msgid "Auto insert space between non-ASCII characters and ASCII characters"
-msgstr "非 ASCII 文字を入力する際、自動的にスペースを挿入"
-
+msgstr "CJK 文字と ASCII 文字の間にスペースを自動挿入"
 
 
