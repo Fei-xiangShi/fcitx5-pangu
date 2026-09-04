@@ -50,6 +50,15 @@ Pangu::Pangu(Instance *instance) : instance_(instance) {
       return;
     }
 
+    // When only the left boundary needs a space, keep the original key event
+    // flowing to the client. Some clients do not refresh surrounding text
+    // promptly after commitString(), so committing the key itself would make
+    // subsequent keys repeatedly see the same stale CJK boundary.
+    if (!formatted.insertedRightSpace) {
+      inputContext->commitString(" ");
+      return;
+    }
+
     commitFormattedText(inputContext, formatted);
     keyEvent.setForward(false);
     keyEvent.accept();
@@ -267,7 +276,6 @@ Pangu::formatText(const std::string &text,
 void Pangu::commitFormattedText(InputContext *ic,
                                 const FormattedText &formatted) const {
   if (!formatted.insertedRightSpace) {
-    ic->commitString(formatted.text);
     return;
   }
 
