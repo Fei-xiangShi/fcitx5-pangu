@@ -65,4 +65,14 @@ msgstr "盤古の白"
 msgid "Auto insert space between non-ASCII characters and ASCII characters"
 msgstr "CJK 文字と ASCII 文字の間にスペースを自動挿入"
 
+#: src/pangu.h
+msgid "Insert space when typing directly"
+msgstr "直接入力時にもスペースを挿入"
 
+#: src/pangu.h
+msgid "Also use the application's text when typing directly (may insert spaces in Vim-like modes)"
+msgstr "直接入力時にアプリ内の既存テキストも参照する（Vim 風のモードでは誤ってスペースが入る場合があります）"
+
+#: src/pangu.h
+msgid "Insert spaces inside committed text"
+msgstr "確定した文字列の内部にもスペースを挿入"

@@ -65,4 +65,14 @@ msgstr "盤古之白"
 msgid "Auto insert space between non-ASCII characters and ASCII characters"
 msgstr "在中日韓文字與 ASCII 字元之間自動插入空格"
 
+#: src/pangu.h
+msgid "Insert space when typing directly"
+msgstr "直接輸入英文時也自動加空格"
 
+#: src/pangu.h
+msgid "Also use the application's text when typing directly (may insert spaces in Vim-like modes)"
+msgstr "直接輸入時也參考應用程式中的既有文字（在 Vim 等模式下可能誤加空格）"
+
+#: src/pangu.h
+msgid "Insert spaces inside committed text"
+msgstr "在輸入法提交的文字內部也加空格"

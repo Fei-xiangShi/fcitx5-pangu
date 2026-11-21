@@ -64,3 +64,15 @@ msgstr "盘古之白"
 #: src/pangu.conf.in:10
 msgid "Auto insert space between non-ASCII characters and ASCII characters"
 msgstr "在中日韩文字与 ASCII 字符之间自动插入空格"
+
+#: src/pangu.h
+msgid "Insert space when typing directly"
+msgstr "直接输入英文时也自动加空格"
+
+#: src/pangu.h
+msgid "Also use the application's text when typing directly (may insert spaces in Vim-like modes)"
+msgstr "直接输入时也参考应用中的已有文本（在 Vim 等模式下可能误加空格）"
+
+#: src/pangu.h
+msgid "Insert spaces inside committed text"
+msgstr "在输入法提交的文本内部也加空格"

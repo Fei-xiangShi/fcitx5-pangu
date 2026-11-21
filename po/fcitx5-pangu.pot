@@ -64,3 +64,15 @@ msgstr ""
 #: src/pangu.conf.in:10
 msgid "Auto insert space between non-ASCII characters and ASCII characters"
 msgstr ""
+
+#: src/pangu.h
+msgid "Insert space when typing directly"
+msgstr ""
+
+#: src/pangu.h
+msgid "Also use the application's text when typing directly (may insert spaces in Vim-like modes)"
+msgstr ""
+
+#: src/pangu.h
+msgid "Insert spaces inside committed text"
+msgstr ""

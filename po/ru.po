@@ -65,3 +65,14 @@ msgstr "Паньгу"
 msgid "Auto insert space between non-ASCII characters and ASCII characters"
 msgstr "Автоматически добавлять пробелы между символами CJK и ASCII"
 
+#: src/pangu.h
+msgid "Insert space when typing directly"
+msgstr "Вставлять пробел при прямом вводе"
+
+#: src/pangu.h
+msgid "Also use the application's text when typing directly (may insert spaces in Vim-like modes)"
+msgstr "Учитывать текст приложения при прямом вводе (в режимах как в Vim возможны лишние пробелы)"
+
+#: src/pangu.h
+msgid "Insert spaces inside committed text"
+msgstr "Вставлять пробелы внутри зафиксированного текста"

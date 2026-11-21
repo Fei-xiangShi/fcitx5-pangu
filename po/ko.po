@@ -65,3 +65,14 @@ msgstr "반고"
 msgid "Auto insert space between non-ASCII characters and ASCII characters"
 msgstr "한중일 문자와 ASCII 문자 사이에 공백 자동 삽입"
 
+#: src/pangu.h
+msgid "Insert space when typing directly"
+msgstr "직접 입력할 때도 공백 삽입"
+
+#: src/pangu.h
+msgid "Also use the application's text when typing directly (may insert spaces in Vim-like modes)"
+msgstr "직접 입력할 때 앱의 기존 텍스트도 참조 (Vim 같은 모드에서 잘못된 공백이 들어갈 수 있음)"
+
+#: src/pangu.h
+msgid "Insert spaces inside committed text"
+msgstr "입력기가 확정한 문자열 내부에도 공백 삽입"

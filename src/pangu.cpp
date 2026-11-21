@@ -6,288 +6,417 @@
 #include "notifications_public.h"
 
 #include <algorithm>
+#include <fcitx-utils/capabilityflags.h>
+#include <fcitx-utils/keysym.h>
 #include <fcitx-utils/utf8.h>
 #include <fcitx/inputcontext.h>
+#include <fcitx/inputcontextmanager.h>
 #include <fcitx/userinterfacemanager.h>
 
-using namespace fcitx;
+namespace fcitx {
+
+namespace {
+
+std::u32string toUCS4(const std::string &text) {
+    std::u32string result;
+    if (utf8::lengthValidated(text) == utf8::INVALID_LENGTH) {
+        return result;
+    }
+    for (const uint32_t ch : utf8::MakeUTF8CharRange(text)) {
+        result.push_back(static_cast<char32_t>(ch));
+    }
+    return result;
+}
+
+std::string toUTF8(const std::u32string &text) {
+    std::string result;
+    for (const char32_t ch : text) {
+        result += utf8::UCS4ToUTF8(static_cast<uint32_t>(ch));
+    }
+    return result;
+}
+
+bool isLockOrLevelKey(KeySym sym) {
+    switch (sym) {
+    case FcitxKey_None:
+    case FcitxKey_Caps_Lock:
+    case FcitxKey_Shift_Lock:
+    case FcitxKey_Num_Lock:
+    case FcitxKey_Scroll_Lock:
+    case FcitxKey_Mode_switch:
+    case FcitxKey_ISO_Level2_Latch:
+    case FcitxKey_ISO_Level3_Shift:
+    case FcitxKey_ISO_Level3_Latch:
+    case FcitxKey_ISO_Level3_Lock:
+    case FcitxKey_ISO_Level5_Shift:
+    case FcitxKey_ISO_Level5_Latch:
+    case FcitxKey_ISO_Level5_Lock:
+    case FcitxKey_ISO_Group_Latch:
+    case FcitxKey_ISO_Group_Lock:
+    case FcitxKey_ISO_Next_Group:
+    case FcitxKey_ISO_Prev_Group:
+    case FcitxKey_ISO_First_Group:
+    case FcitxKey_ISO_Last_Group:
+        return true;
+    default:
+        return false;
+    }
+}
+
+// RAII guard that marks text committed by ourselves.
+class FlagGuard {
+public:
+    explicit FlagGuard(bool &flag) : flag_(flag) { flag_ = true; }
+    ~FlagGuard() { flag_ = false; }
+    FlagGuard(const FlagGuard &) = delete;
+    FlagGuard &operator=(const FlagGuard &) = delete;
+
+private:
+    bool &flag_;
+};
+
+} // namespace
 
 Pangu::Pangu(Instance *instance) : instance_(instance) {
-  instance_->userInterfaceManager().registerAction("pangu", &toggleAction_);
-  auto filterKey = [this](KeyEvent &keyEvent) {
-    if (!enabled_) {
-      return;
+    instance_->userInterfaceManager().registerAction("pangu", &toggleAction_);
+    instance_->inputContextManager().registerProperty("pangu-state",
+                                                      &factory_);
+
+    // Per key-event transient data must not leak into the next key event.
+    eventHandlers_.emplace_back(instance_->watchEvent(
+        EventType::InputContextKeyEvent, EventWatcherPhase::PreInputMethod,
+        [this](Event &event) {
+            auto &keyEvent = static_cast<KeyEvent &>(event);
+            state(keyEvent.inputContext())->resetTransient();
+        }));
+
+    eventHandlers_.emplace_back(instance_->watchEvent(
+        EventType::InputContextKeyEvent, EventWatcherPhase::PostInputMethod,
+        [this](Event &event) {
+            handleKeyEvent(static_cast<KeyEvent &>(event));
+        }));
+
+    // Keys that reach the client unhandled are typed by the client itself.
+    keyEventResultConn_ = instance_->connect<Instance::KeyEventResult>(
+        [this](const KeyEvent &keyEvent) {
+            if (keyEvent.isRelease() || keyEvent.accepted()) {
+                return;
+            }
+            auto *ic = keyEvent.inputContext();
+            auto *s = state(ic);
+            s->hasPassedKey = true;
+            s->passedKey = keyEvent.origKey();
+            s->passedKeyTime = keyEvent.time();
+            trackPassedKey(ic, keyEvent.key());
+        });
+
+    // Keys forwarded by an engine (or re-forwarded by Fcitx itself to keep
+    // the order with commits) are typed by the client as well.
+    eventHandlers_.emplace_back(instance_->watchEvent(
+        EventType::InputContextForwardKey, EventWatcherPhase::PostInputMethod,
+        [this](Event &event) {
+            auto &keyEvent = static_cast<ForwardKeyEvent &>(event);
+            if (keyEvent.isRelease()) {
+                return;
+            }
+            auto *ic = keyEvent.inputContext();
+            auto *s = state(ic);
+            const auto &raw = keyEvent.rawKey();
+            if (s->hasPassedKey && raw.sym() == s->passedKey.sym() &&
+                raw.states() == s->passedKey.states() &&
+                raw.code() == s->passedKey.code() &&
+                keyEvent.time() == s->passedKeyTime) {
+                // KeyEventOrderFix re-forward of a key we already counted.
+                s->hasPassedKey = false;
+                return;
+            }
+            trackPassedKey(ic, raw.normalize());
+        }));
+
+    eventHandlers_.emplace_back(instance_->watchEvent(
+        EventType::InputContextCommitStringWithCursor,
+        EventWatcherPhase::PostInputMethod, [this](Event &event) {
+            auto &commitEvent =
+                static_cast<CommitStringWithCursorEvent &>(event);
+            if (commitEvent.cursor() < utf8::length(commitEvent.text())) {
+                // The cursor is placed inside the committed text; we cannot
+                // tell what is in front of it anymore.
+                state(commitEvent.inputContext())->tracker.reset();
+            }
+        }));
+
+    // Note: Fcitx does not emit an event for deleteSurroundingText(); engines
+    // only use it on clients reporting surrounding text, and the next report
+    // is then recognized as a change made behind our back.
+    for (const auto type : {EventType::InputContextReset,
+                            EventType::InputContextFocusIn,
+                            EventType::InputContextFocusOut}) {
+        eventHandlers_.emplace_back(instance_->watchEvent(
+            type, EventWatcherPhase::PostInputMethod, [this](Event &event) {
+                auto &icEvent = static_cast<InputContextEvent &>(event);
+                auto *s = state(icEvent.inputContext());
+                s->tracker.reset();
+                s->resetTransient();
+                if (event.type() == EventType::InputContextFocusOut) {
+                    s->swallowedKeyCode = 0;
+                }
+            }));
     }
 
-    auto *inputContext = keyEvent.inputContext();
-    if (!shouldProcessContext(inputContext)) {
-      return;
-    }
+    eventHandlers_.emplace_back(instance_->watchEvent(
+        EventType::InputContextSurroundingTextUpdated,
+        EventWatcherPhase::PostInputMethod, [this](Event &event) {
+            auto &icEvent = static_cast<InputContextEvent &>(event);
+            handleSurroundingText(icEvent.inputContext());
+        }));
 
-    if (keyEvent.accepted()) {
-      return;
-    }
+    commitFilterConn_ = instance_->connect<Instance::CommitFilter>(
+        [this](InputContext *ic, std::string &text) {
+            handleCommitFilter(ic, text);
+        });
 
-    if (keyEvent.origKey().states().test(KeyState::Repeat)) {
-      return;
-    }
+    reloadConfig();
+}
 
-    if (keyEvent.key().states().testAny(KeyStates{
+Pangu::~Pangu() = default;
+
+void Pangu::reloadConfig() {
+    readAsIni(config_, "conf/pangu.conf");
+    toggleAction_.setHotkey(config_.hotkey.value());
+}
+
+void Pangu::setConfig(const RawConfig &config) {
+    config_.load(config, true);
+    safeSaveAsIni(config_, "conf/pangu.conf");
+    toggleAction_.setHotkey(config_.hotkey.value());
+}
+
+void Pangu::setEnabled(bool enabled, InputContext *ic) {
+    if (enabled == enabled_) {
+        return;
+    }
+    enabled_ = enabled;
+    if (ic) {
+        toggleAction_.update(ic);
+    }
+}
+
+pangu::Rules Pangu::rules() const {
+    pangu::Rules rules;
+    rules.noSpaceBeforeTrailingComma = *config_.trailingSemiComma;
+    rules.noSpaceInsideBrackets = *config_.semiBracket;
+    rules.noSpaceInsideQuotes = *config_.semiQuote;
+    rules.noSpaceBeforeColon = *config_.colon;
+    rules.noSpaceBeforeEndSymbol = *config_.endSymbol;
+    return rules;
+}
+
+bool Pangu::shouldFormat(InputContext *ic) const {
+    if (!ic) {
+        return false;
+    }
+    const auto flags = ic->capabilityFlags();
+    return !flags.testAny(CapabilityFlags{
+        CapabilityFlag::Password, CapabilityFlag::Sensitive,
+        CapabilityFlag::Disable, CapabilityFlag::Url, CapabilityFlag::Email,
+        CapabilityFlag::Digit, CapabilityFlag::Number,
+        CapabilityFlag::Dialable, CapabilityFlag::Date, CapabilityFlag::Time});
+}
+
+Pangu::KeyKind Pangu::classifyKey(const Key &key, char32_t *ch) {
+    *ch = 0;
+    if (key.isModifier() || isLockOrLevelKey(key.sym())) {
+        return KeyKind::Ignore;
+    }
+    if (key.states().testAny(KeyStates{
             KeyState::Ctrl, KeyState::Alt, KeyState::Super, KeyState::Super2,
             KeyState::Hyper, KeyState::Hyper2, KeyState::Meta})) {
-      return;
+        // Shortcuts: paste, undo, word movement... the effect is unknown.
+        return KeyKind::Unknown;
     }
-
-    const auto current = Key::keySymToUnicode(keyEvent.key().sym());
-    if (!isAscii(current) && !isCJK(current)) {
-      return;
+    if (key.sym() == FcitxKey_BackSpace) {
+        return KeyKind::BackSpace;
     }
-
-    const auto snapshot = getSurroundingSnapshot(inputContext);
-    const auto original = utf8::UCS4ToUTF8(current);
-    auto formatted = formatText(original, snapshot);
-    if (!formatted.changed) {
-      return;
+    if (key.sym() == FcitxKey_Delete || key.sym() == FcitxKey_KP_Delete) {
+        return KeyKind::Delete;
     }
-
-    // When only the left boundary needs a space, keep the original key event
-    // flowing to the client. Some clients do not refresh surrounding text
-    // promptly after commitString(), so committing the key itself would make
-    // subsequent keys repeatedly see the same stale CJK boundary.
-    if (!formatted.insertedRightSpace) {
-      inputContext->commitString(" ");
-      return;
+    const auto unicode = Key::keySymToUnicode(key.sym());
+    if (unicode >= 0x20 && unicode != 0x7F &&
+        !(unicode >= 0x80 && unicode <= 0x9F)) {
+        *ch = static_cast<char32_t>(unicode);
+        return KeyKind::Text;
     }
+    return KeyKind::Unknown;
+}
 
-    commitFormattedText(inputContext, formatted);
-    keyEvent.setForward(false);
-    keyEvent.accept();
-  };
+void Pangu::trackPassedKey(InputContext *ic, const Key &key) {
+    auto *s = state(ic);
+    char32_t ch = 0;
+    switch (classifyKey(key, &ch)) {
+    case KeyKind::Ignore:
+        break;
+    case KeyKind::Text:
+        s->tracker.insert(std::u32string(1, ch));
+        s->passedChar = ch;
+        break;
+    case KeyKind::BackSpace:
+        s->tracker.backspace();
+        break;
+    case KeyKind::Delete:
+        s->tracker.deleteForward();
+        break;
+    case KeyKind::Unknown:
+        s->tracker.reset();
+        break;
+    }
+}
 
-  eventHandlers_.emplace_back(instance->watchEvent(
-      EventType::InputContextKeyEvent, EventWatcherPhase::PostInputMethod,
-      [this, filterKey](Event &event) {
-        auto &keyEvent = static_cast<KeyEvent &>(event);
-        if (keyEvent.isRelease()) {
-          return;
+void Pangu::handleKeyEvent(KeyEvent &keyEvent) {
+    auto *ic = keyEvent.inputContext();
+    auto *s = state(ic);
+
+    if (keyEvent.isRelease()) {
+        // We replaced the press by a commit; the client must not see a
+        // dangling release either.
+        if (s->swallowedKeyCode != 0 &&
+            keyEvent.rawKey().code() == s->swallowedKeyCode) {
+            s->swallowedKeyCode = 0;
+            keyEvent.filterAndAccept();
         }
+        return;
+    }
 
-        if (keyEvent.key().checkKeyList(config_.hotkey.value())) {
-          setEnabled(!enabled_, keyEvent.inputContext());
-          if (notifications()) {
+    if (s->swallowedKeyCode != 0 &&
+        keyEvent.rawKey().code() == s->swallowedKeyCode) {
+        // Another press of the key (auto repeat) is about to reach the
+        // client. From now on the client owns this key, so its release must
+        // go through, or the client would think the key is still held.
+        s->swallowedKeyCode = 0;
+    }
+
+    if (keyEvent.key().checkKeyList(config_.hotkey.value())) {
+        setEnabled(!enabled_, ic);
+        if (notifications()) {
             notifications()->call<INotifications::showTip>(
                 "fcitx-pangu-toggle", _("Pangu"),
                 enabled_ ? "fcitx-pangu-active" : "fcitx-pangu-inactive",
                 _("Pangu"),
                 enabled_ ? _("Pangu is enabled.") : _("Pangu is disabled."),
                 1000);
-          }
-          keyEvent.filterAndAccept();
-          return;
         }
-
-        filterKey(keyEvent);
-      }));
-  commitFilterConn_ = instance_->connect<Instance::CommitFilter>(
-      [this](InputContext *inputContext, std::string &str) {
-        if (!enabled_ || str.empty()) {
-          return;
-        }
-
-        if (!shouldProcessContext(inputContext)) {
-          return;
-        }
-
-        const auto snapshot = getSurroundingSnapshot(inputContext);
-        auto formatted = formatText(str, snapshot);
-        str = std::move(formatted.text);
-      });
-
-  reloadConfig();
-}
-
-bool Pangu::shouldProcessContext(InputContext *ic) const {
-  if (!ic) {
-    return false;
-  }
-
-  const auto capabilities = ic->capabilityFlags();
-  if (capabilities.testAny(CapabilityFlag::PasswordOrSensitive)) {
-    return false;
-  }
-  if (capabilities.test(CapabilityFlag::Disable)) {
-    return false;
-  }
-  return true;
-}
-
-bool Pangu::isAscii(uint32_t ch) const {
-  // Printable ASCII except space. Existing whitespace is intentionally a
-  // boundary so formatting remains idempotent.
-  return ch >= 0x21 && ch <= 0x7E;
-}
-
-bool Pangu::isCJK(uint32_t ch) const {
-  return
-      // CJK and Kangxi radicals.
-      (ch >= 0x2E80 && ch <= 0x2EFF) || (ch >= 0x2F00 && ch <= 0x2FDF) ||
-      // Hangul.
-      (ch >= 0x1100 && ch <= 0x11FF) || (ch >= 0x3130 && ch <= 0x318F) ||
-      (ch >= 0xA960 && ch <= 0xA97F) || (ch >= 0xAC00 && ch <= 0xD7AF) ||
-      (ch >= 0xD7B0 && ch <= 0xD7FF) ||
-      // Hiragana, Katakana and Bopomofo.
-      (ch >= 0x3040 && ch <= 0x30FF) || (ch >= 0x3100 && ch <= 0x312F) ||
-      (ch >= 0x31A0 && ch <= 0x31BF) || (ch >= 0x31F0 && ch <= 0x31FF) ||
-      (ch >= 0x3200 && ch <= 0x32FF) ||
-      // Unified and compatibility ideographs, including extensions A-I.
-      (ch >= 0x3400 && ch <= 0x4DBF) || (ch >= 0x4E00 && ch <= 0x9FFF) ||
-      (ch >= 0xF900 && ch <= 0xFAFF) || (ch >= 0x20000 && ch <= 0x2A6DF) ||
-      (ch >= 0x2A700 && ch <= 0x2B73F) || (ch >= 0x2B740 && ch <= 0x2B81F) ||
-      (ch >= 0x2B820 && ch <= 0x2CEAF) || (ch >= 0x2CEB0 && ch <= 0x2EBEF) ||
-      (ch >= 0x2EBF0 && ch <= 0x2EE5F) || (ch >= 0x2F800 && ch <= 0x2FA1F) ||
-      (ch >= 0x30000 && ch <= 0x3134F) || (ch >= 0x31350 && ch <= 0x323AF);
-}
-
-bool Pangu::needSpace(uint32_t current, uint32_t previous) const {
-  const bool currentIsAscii = isAscii(current);
-  const bool currentIsCJK = isCJK(current);
-  const bool previousIsAscii = isAscii(previous);
-  const bool previousIsCJK = isCJK(previous);
-
-  if (!((previousIsAscii && currentIsCJK) ||
-        (previousIsCJK && currentIsAscii))) {
-    return false;
-  }
-
-  if (*config_.trailingSemiComma && (current == ',' || current == ';')) {
-    return false;
-  }
-
-  if (*config_.semiBracket &&
-      ((previous == '(' && currentIsCJK) || (previous == '[' && currentIsCJK) ||
-       (previous == '{' && currentIsCJK) || (current == ')' && previousIsCJK) ||
-       (current == ']' && previousIsCJK) ||
-       (current == '}' && previousIsCJK))) {
-    return false;
-  }
-
-  if (*config_.semiQuote &&
-      ((previous == '"' && currentIsCJK) || (current == '"' && previousIsCJK) ||
-       (previous == '\'' && currentIsCJK) ||
-       (current == '\'' && previousIsCJK))) {
-    return false;
-  }
-
-  if (*config_.colon && (current == ':' || current == ';')) {
-    return false;
-  }
-
-  if (*config_.endSymbol &&
-      (current == '.' || current == '?' || current == '!')) {
-    return false;
-  }
-
-  return true;
-}
-
-Pangu::SurroundingSnapshot
-Pangu::getSurroundingSnapshot(InputContext *ic) const {
-  SurroundingSnapshot snapshot;
-  if (!ic) {
-    return snapshot;
-  }
-
-  if (!ic->capabilityFlags().test(CapabilityFlag::SurroundingText)) {
-    return snapshot;
-  }
-
-  const auto &surroundingText = ic->surroundingText();
-  if (!surroundingText.isValid()) {
-    return snapshot;
-  }
-
-  const auto &text = surroundingText.text();
-  // SurroundingText::setText() already validates UTF-8 and guarantees that
-  // cursor/anchor are character offsets within the string.
-  const auto charLength = utf8::length(text);
-  const auto cursor = static_cast<size_t>(surroundingText.cursor());
-  const auto anchor = static_cast<size_t>(surroundingText.anchor());
-  const auto replaceBegin = std::min(cursor, anchor);
-  const auto replaceEnd = std::max(cursor, anchor);
-
-  // A commit replaces the current selection. Therefore the relevant
-  // boundaries are before min(cursor, anchor) and after max(cursor, anchor),
-  // rather than always immediately around cursor.
-  if (replaceBegin > 0) {
-    const auto start = utf8::nextNChar(text.begin(), replaceBegin - 1);
-    utf8::getNextChar(start, text.end(), &snapshot.previousChar);
-    snapshot.hasPreviousChar = true;
-  }
-
-  if (replaceEnd < charLength) {
-    const auto start = utf8::nextNChar(text.begin(), replaceEnd);
-    utf8::getNextChar(start, text.end(), &snapshot.followingChar);
-    snapshot.hasFollowingChar = true;
-  }
-
-  return snapshot;
-}
-
-Pangu::FormattedText
-Pangu::formatText(const std::string &text,
-                  const SurroundingSnapshot &snapshot) const {
-  FormattedText result;
-  const auto length = utf8::lengthValidated(text);
-  if (length == utf8::INVALID_LENGTH) {
-    result.text = text;
-    return result;
-  }
-
-  result.text.reserve(text.size() + length + 2);
-
-  size_t index = 0;
-  uint32_t previous = 0;
-  for (const uint32_t current : utf8::MakeUTF8CharRange(text)) {
-    const uint32_t boundary = index == 0 && snapshot.hasPreviousChar
-                                  ? snapshot.previousChar
-                                  : previous;
-    if (needSpace(current, boundary)) {
-      result.text.push_back(' ');
-      result.cursorAfterCommit++;
-      result.changed = true;
+        keyEvent.filterAndAccept();
+        return;
     }
 
-    result.text.append(utf8::UCS4ToUTF8(current));
-    result.cursorAfterCommit++;
-    previous = current;
-    index++;
-  }
+    if (!enabled_ || !*config_.typing || keyEvent.accepted() ||
+        !shouldFormat(ic)) {
+        return;
+    }
 
-  if (index > 0 && snapshot.hasFollowingChar &&
-      needSpace(snapshot.followingChar, previous)) {
-    result.text.push_back(' ');
-    result.changed = true;
-    result.insertedRightSpace = true;
-  }
+    char32_t ch = 0;
+    if (classifyKey(keyEvent.key(), &ch) != KeyKind::Text) {
+        return;
+    }
 
-  return result;
+    // A directly typed key is not necessarily text (e.g. Vim normal mode,
+    // single-key shortcuts in web pages). Unless allowed, only react when the
+    // previous character was itself typed or committed through this input
+    // context, so we never invent a space based on text we did not produce.
+    if (!s->tracker.lastCharTyped() && !*config_.typingUsesSurrounding) {
+        return;
+    }
+    if (!pangu::needSpace(s->tracker.lastChar(), ch, rules())) {
+        return;
+    }
+
+    if (ic->capabilityFlags().test(CapabilityFlag::KeyEventOrderFix)) {
+        // Fcitx guarantees that the unhandled key is delivered after our
+        // commit (it re-forwards the key), so the key keeps its semantics.
+        commitOwnText(ic, " ");
+        return;
+    }
+
+    // Without ordering guarantees (Wayland input-method-v2, XIM, ...) a
+    // commit and an unhandled key travel on different channels and may be
+    // reordered by the client. Commit both together instead.
+    commitOwnText(ic, " " + utf8::UCS4ToUTF8(static_cast<uint32_t>(ch)));
+    keyEvent.filterAndAccept();
+    s->swallowedKeyCode = keyEvent.rawKey().code();
 }
 
-void Pangu::commitFormattedText(InputContext *ic,
-                                const FormattedText &formatted) const {
-  if (!formatted.insertedRightSpace) {
-    return;
-  }
+void Pangu::handleCommitFilter(InputContext *ic, std::string &text) {
+    if (!ic || text.empty()) {
+        return;
+    }
+    auto *s = state(ic);
+    auto ucs4 = toUCS4(text);
+    if (ucs4.empty()) {
+        // Not valid UTF-8; Fcitx sanitizes before us, so just be careful.
+        s->tracker.reset();
+        return;
+    }
 
-  if (ic->capabilityFlags().test(CapabilityFlag::CommitStringWithCursor)) {
-    ic->commitStringWithCursor(formatted.text, formatted.cursorAfterCommit);
-    return;
-  }
+    if (committingOwnText_) {
+        s->tracker.insert(ucs4);
+        return;
+    }
 
-  // This is the same compatibility path used by Fcitx5's pinyin/table
-  // engines for paired punctuation on clients without cursor-aware commit.
-  ic->commitString(formatted.text);
-  ic->forwardKey(Key(FcitxKey_Left));
+    // Fcitx may commit the character of a key we already counted as typed
+    // (custom XKB layouts); do not count it twice.
+    if (s->passedChar != 0 && ucs4.size() == 1 && ucs4[0] == s->passedChar) {
+        s->passedChar = 0;
+        return;
+    }
+    s->passedChar = 0;
+
+    if (enabled_ && shouldFormat(ic) && !pangu::containsControl(ucs4)) {
+        auto formatted =
+            pangu::formatInsertion(ucs4, s->tracker.lastChar(), rules(),
+                                   *config_.formatCommitted);
+        if (formatted != ucs4) {
+            ucs4 = std::move(formatted);
+            text = toUTF8(ucs4);
+        }
+    }
+    s->tracker.insert(ucs4);
 }
 
-FCITX_ADDON_FACTORY(PanguModuleFactory)
+void Pangu::handleSurroundingText(InputContext *ic) {
+    auto *s = state(ic);
+    if (!ic->capabilityFlags().test(CapabilityFlag::SurroundingText) ||
+        !ic->surroundingText().isValid()) {
+        s->tracker.surroundingInvalidated();
+        return;
+    }
+
+    const auto &surrounding = ic->surroundingText();
+    const auto &text = surrounding.text();
+    // SurroundingText guarantees valid UTF-8 and in-range offsets.
+    const size_t start = std::min(surrounding.cursor(), surrounding.anchor());
+    const bool hasSelection = surrounding.cursor() != surrounding.anchor();
+    const size_t from = start > pangu::ContextTracker::TailLimit
+                            ? start - pangu::ContextTracker::TailLimit
+                            : 0;
+
+    std::u32string before;
+    size_t index = 0;
+    for (const uint32_t ch : utf8::MakeUTF8CharRange(text)) {
+        if (index >= start) {
+            break;
+        }
+        if (index >= from) {
+            before.push_back(static_cast<char32_t>(ch));
+        }
+        ++index;
+    }
+    s->tracker.surroundingUpdated(before, from == 0, hasSelection);
+}
+
+void Pangu::commitOwnText(InputContext *ic, const std::string &text) {
+    FlagGuard guard(committingOwnText_);
+    ic->commitString(text);
+}
+
+} // namespace fcitx
+
+FCITX_ADDON_FACTORY(fcitx::PanguModuleFactory)
