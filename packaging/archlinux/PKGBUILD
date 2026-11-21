@@ -2,15 +2,17 @@
 
 pkgname=fcitx5-pangu-git
 _gitname=fcitx5-pangu
-pkgver=r21.f74cbe2
+pkgver=r23.bd363c7
 pkgrel=1
 pkgdesc="Fcitx5 module that inserts spaces between CJK and ASCII characters"
 arch=('x86_64' 'aarch64' 'i686')
-url="https://github.com/Fei-xiangShi/fcitx5-pangu.git"
+url="https://github.com/Fei-xiangShi/fcitx5-pangu"
 license=('GPL-2.0-or-later')
 depends=('fcitx5')
 makedepends=('cmake' 'git' 'extra-cmake-modules')
-source=("${_gitname}::git+${url}")
+provides=('fcitx5-pangu')
+conflicts=('fcitx5-pangu')
+source=("${_gitname}::git+${url}.git")
 sha256sums=('SKIP')
 
 pkgver() {
