@@ -117,6 +117,37 @@ void testAtStartMismatch() {
     EXPECT(!t.lastCharTyped());
 }
 
+void testSelectionHistory() {
+    ContextTracker tracker;
+    tracker.surroundingUpdated(U"中", true, false);
+    tracker.insert(U" A");
+    tracker.surroundingUpdated(U"中", true, true);
+    EXPECT(tracker.tail() == U"中");
+    tracker.insert(U"文");
+    tracker.surroundingUpdated(U"中", true, true);
+    EXPECT(tracker.tail() == U"中文");
+    tracker.backspace();
+    EXPECT(tracker.tail() == U"中");
+    EXPECT(!tracker.lastCharTyped());
+}
+
+void testClusters() {
+    for (const auto &cluster : {U"e\u0301", U"葛\U000e0100", U"👩‍💻", U"🇨🇳",
+                                U"👍🏽", U"1️⃣", U"한"}) {
+        ContextTracker tracker;
+        tracker.surroundingUpdated(U"中", true, false);
+        tracker.insert(cluster);
+        tracker.backspace();
+        EXPECT(tracker.tail() == U"中");
+        EXPECT(!tracker.lastCharTyped());
+    }
+    ContextTracker tracker;
+    tracker.insert(std::u32string(1000000, U'文') + U"A");
+    EXPECT(tracker.tail().size() == ContextTracker::TailLimit);
+    EXPECT(tracker.lastChar() == U'A');
+    EXPECT(tracker.tail().capacity() < 1024);
+}
+
 void testLongText() {
     ContextTracker t;
     std::u32string longText(100, U'中');
@@ -153,6 +184,8 @@ int main() {
     testExternalChange();
     testUnanchoredConfirm();
     testSelection();
+    testSelectionHistory();
+    testClusters();
     testAtStartMismatch();
     testLongText();
     testInvalidate();

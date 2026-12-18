@@ -7,6 +7,7 @@ list(APPEND CMAKE_MODULE_PATH ${ECM_MODULE_PATH})
 option(ENABLE_TEST "Build and run the test suite" ON)
 
 find_package(Gettext REQUIRED)
+find_package(ICU REQUIRED COMPONENTS uc)
 find_package(Fcitx5Core 5.1.2 REQUIRED)
 find_package(Fcitx5Config REQUIRED)
 find_package(Fcitx5Module REQUIRED Notifications)

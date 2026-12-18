@@ -12,6 +12,7 @@
 #include <fcitx/inputcontext.h>
 #include <fcitx/inputcontextmanager.h>
 #include <fcitx/userinterfacemanager.h>
+#include <utility>
 
 namespace fcitx {
 
@@ -99,7 +100,8 @@ Pangu::Pangu(Instance *instance) : instance_(instance) {
     // Keys that reach the client unhandled are typed by the client itself.
     keyEventResultConn_ = instance_->connect<Instance::KeyEventResult>(
         [this](const KeyEvent &keyEvent) {
-            if (keyEvent.isRelease() || keyEvent.accepted()) {
+            if (keyEvent.isRelease() || keyEvent.accepted() ||
+                !shouldFormat(keyEvent.inputContext())) {
                 return;
             }
             auto *ic = keyEvent.inputContext();
@@ -116,7 +118,7 @@ Pangu::Pangu(Instance *instance) : instance_(instance) {
         EventType::InputContextForwardKey, EventWatcherPhase::PostInputMethod,
         [this](Event &event) {
             auto &keyEvent = static_cast<ForwardKeyEvent &>(event);
-            if (keyEvent.isRelease()) {
+            if (keyEvent.isRelease() || !shouldFormat(keyEvent.inputContext())) {
                 return;
             }
             auto *ic = keyEvent.inputContext();
@@ -130,7 +132,13 @@ Pangu::Pangu(Instance *instance) : instance_(instance) {
                 s->hasPassedKey = false;
                 return;
             }
-            trackPassedKey(ic, raw.normalize());
+            const auto key = raw.normalize();
+            char32_t ch = 0;
+            if (ic->capabilityFlags().test(CapabilityFlag::KeyEventOrderFix) &&
+                spaceForKey(ic, key, ch)) {
+                commitOwnText(ic, " ");
+            }
+            trackPassedKey(ic, key);
         }));
 
     eventHandlers_.emplace_back(instance_->watchEvent(
@@ -155,13 +163,21 @@ Pangu::Pangu(Instance *instance) : instance_(instance) {
             type, EventWatcherPhase::PostInputMethod, [this](Event &event) {
                 auto &icEvent = static_cast<InputContextEvent &>(event);
                 auto *s = state(icEvent.inputContext());
-                s->tracker.reset();
-                s->resetTransient();
+                s->reset();
                 if (event.type() == EventType::InputContextFocusOut) {
                     s->swallowedKeyCode = 0;
                 }
             }));
     }
+
+    eventHandlers_.emplace_back(instance_->watchEvent(
+        EventType::InputContextCapabilityChanged, EventWatcherPhase::PreInputMethod,
+        [this](Event &event) {
+            auto *ic = static_cast<CapabilityChangedEvent &>(event).inputContext();
+            if (!shouldFormat(ic)) {
+                state(ic)->reset();
+            }
+        }));
 
     eventHandlers_.emplace_back(instance_->watchEvent(
         EventType::InputContextSurroundingTextUpdated,
@@ -182,20 +198,32 @@ Pangu::~Pangu() = default;
 
 void Pangu::reloadConfig() {
     readAsIni(config_, "conf/pangu.conf");
-    toggleAction_.setHotkey(config_.hotkey.value());
+    configChanged();
 }
 
 void Pangu::setConfig(const RawConfig &config) {
     config_.load(config, true);
     safeSaveAsIni(config_, "conf/pangu.conf");
+    configChanged();
+}
+
+void Pangu::configChanged() {
     toggleAction_.setHotkey(config_.hotkey.value());
+    instance_->inputContextManager().foreach([this](InputContext *ic) {
+        if (!shouldFormat(ic)) {
+            state(ic)->reset();
+        }
+        return true;
+    });
 }
 
 void Pangu::setEnabled(bool enabled, InputContext *ic) {
-    if (enabled == enabled_) {
+    if (enabled == this->enabled()) {
         return;
     }
-    enabled_ = enabled;
+    config_.enabled.setValue(enabled);
+    safeSaveAsIni(config_, "conf/pangu.conf");
+    configChanged();
     if (ic) {
         toggleAction_.update(ic);
     }
@@ -203,6 +231,12 @@ void Pangu::setEnabled(bool enabled, InputContext *ic) {
 
 pangu::Rules Pangu::rules() const {
     pangu::Rules rules;
+    rules.letters = *config_.letters;
+    rules.digits = *config_.digits;
+    rules.symbols = *config_.symbols;
+    rules.extendedLatin = *config_.extendedLatin;
+    rules.smartQuotes = *config_.smartQuotes;
+    rules.protectStructured = *config_.protectStructured;
     rules.noSpaceBeforeTrailingComma = *config_.trailingSemiComma;
     rules.noSpaceInsideBrackets = *config_.semiBracket;
     rules.noSpaceInsideQuotes = *config_.semiQuote;
@@ -212,7 +246,12 @@ pangu::Rules Pangu::rules() const {
 }
 
 bool Pangu::shouldFormat(InputContext *ic) const {
-    if (!ic) {
+    if (!ic || !enabled()) {
+        return false;
+    }
+    const auto &excluded = config_.excludedApps.value();
+    if (!ic->program().empty() && std::find(excluded.begin(), excluded.end(),
+                                            ic->program()) != excluded.end()) {
         return false;
     }
     const auto flags = ic->capabilityFlags();
@@ -294,38 +333,37 @@ void Pangu::handleKeyEvent(KeyEvent &keyEvent) {
         s->swallowedKeyCode = 0;
     }
 
+    if (keyEvent.accepted()) {
+        return;
+    }
     if (keyEvent.key().checkKeyList(config_.hotkey.value())) {
-        setEnabled(!enabled_, ic);
+        if (keyEvent.rawKey().states().test(KeyState::Repeat)) {
+            keyEvent.filterAndAccept();
+            return;
+        }
+        setEnabled(!enabled(), ic);
         if (notifications()) {
             notifications()->call<INotifications::showTip>(
                 "fcitx-pangu-toggle", _("Pangu"),
-                enabled_ ? "fcitx-pangu-active" : "fcitx-pangu-inactive",
+                enabled() ? "fcitx-pangu-active" : "fcitx-pangu-inactive",
                 _("Pangu"),
-                enabled_ ? _("Pangu is enabled.") : _("Pangu is disabled."),
+                enabled() ? _("Pangu is enabled.") : _("Pangu is disabled."),
                 1000);
         }
         keyEvent.filterAndAccept();
         return;
     }
 
-    if (!enabled_ || !*config_.typing || keyEvent.accepted() ||
-        !shouldFormat(ic)) {
+    if (!shouldFormat(ic)) {
         return;
     }
-
+    if (keyEvent.key().checkKeyList(config_.skipKey.value())) {
+        s->skipNext = true;
+        keyEvent.filterAndAccept();
+        return;
+    }
     char32_t ch = 0;
-    if (classifyKey(keyEvent.key(), &ch) != KeyKind::Text) {
-        return;
-    }
-
-    // A directly typed key is not necessarily text (e.g. Vim normal mode,
-    // single-key shortcuts in web pages). Unless allowed, only react when the
-    // previous character was itself typed or committed through this input
-    // context, so we never invent a space based on text we did not produce.
-    if (!s->tracker.lastCharTyped() && !*config_.typingUsesSurrounding) {
-        return;
-    }
-    if (!pangu::needSpace(s->tracker.lastChar(), ch, rules())) {
+    if (!spaceForKey(ic, keyEvent.key(), ch)) {
         return;
     }
 
@@ -344,8 +382,17 @@ void Pangu::handleKeyEvent(KeyEvent &keyEvent) {
     s->swallowedKeyCode = keyEvent.rawKey().code();
 }
 
+bool Pangu::spaceForKey(InputContext *ic, const Key &key, char32_t &ch) {
+    const auto &tracker = state(ic)->tracker;
+    if (!*config_.typing || classifyKey(key, &ch) != KeyKind::Text ||
+        (!tracker.lastCharTyped() && !*config_.typingUsesSurrounding)) {
+        return false;
+    }
+    return pangu::spaceBefore(std::u32string_view(&ch, 1), tracker.tail(), rules());
+}
+
 void Pangu::handleCommitFilter(InputContext *ic, std::string &text) {
-    if (!ic || text.empty()) {
+    if (!shouldFormat(ic) || text.empty()) {
         return;
     }
     auto *s = state(ic);
@@ -369,9 +416,9 @@ void Pangu::handleCommitFilter(InputContext *ic, std::string &text) {
     }
     s->passedChar = 0;
 
-    if (enabled_ && shouldFormat(ic) && !pangu::containsControl(ucs4)) {
+    if (!std::exchange(s->skipNext, false) && !pangu::containsControl(ucs4)) {
         auto formatted =
-            pangu::formatInsertion(ucs4, s->tracker.lastChar(), rules(),
+            pangu::formatInsertion(ucs4, s->tracker.tail(), rules(),
                                    *config_.formatCommitted);
         if (formatted != ucs4) {
             ucs4 = std::move(formatted);
@@ -382,6 +429,9 @@ void Pangu::handleCommitFilter(InputContext *ic, std::string &text) {
 }
 
 void Pangu::handleSurroundingText(InputContext *ic) {
+    if (!shouldFormat(ic)) {
+        return;
+    }
     auto *s = state(ic);
     if (!ic->capabilityFlags().test(CapabilityFlag::SurroundingText) ||
         !ic->surroundingText().isValid()) {
@@ -399,15 +449,16 @@ void Pangu::handleSurroundingText(InputContext *ic) {
                             : 0;
 
     std::u32string before;
-    size_t index = 0;
-    for (const uint32_t ch : utf8::MakeUTF8CharRange(text)) {
-        if (index >= start) {
+    before.reserve(start - from);
+    const size_t offset = !from || start == text.size()
+                              ? from
+                              : utf8::ncharByteLength(text.begin(), from);
+    const auto suffix = std::string_view(text).substr(offset);
+    for (const uint32_t ch : utf8::MakeUTF8CharRange(suffix)) {
+        if (before.size() == start - from) {
             break;
         }
-        if (index >= from) {
-            before.push_back(static_cast<char32_t>(ch));
-        }
-        ++index;
+        before.push_back(static_cast<char32_t>(ch));
     }
     s->tracker.surroundingUpdated(before, from == 0, hasSelection);
 }

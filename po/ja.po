@@ -76,3 +76,39 @@ msgstr "直接入力時にアプリ内の既存テキストも参照する（Vim
 #: src/pangu.h
 msgid "Insert spaces inside committed text"
 msgstr "確定した文字列の内部にもスペースを挿入"
+
+#: src/pangu.h
+msgid "Enable Pangu"
+msgstr "Pangu を有効にする"
+
+#: src/pangu.h
+msgid "Excluded applications (exact program names)"
+msgstr "除外するアプリ（プログラム名の完全一致）"
+
+#: src/pangu.h
+msgid "Skip next commit"
+msgstr "次の変換確定をスキップ"
+
+#: src/pangu.h
+msgid "Protect links, paths, Markdown and hashtags"
+msgstr "リンク、パス、Markdown、ハッシュタグを保護"
+
+#: src/pangu.h
+msgid "Space around letters"
+msgstr "英字と日中韓文字の間にスペースを挿入"
+
+#: src/pangu.h
+msgid "Space around digits"
+msgstr "数字と日中韓文字の間にスペースを挿入"
+
+#: src/pangu.h
+msgid "Space around ASCII symbols"
+msgstr "ASCII 記号と日中韓文字の間にスペースを挿入"
+
+#: src/pangu.h
+msgid "Include non-ASCII Latin letters"
+msgstr "ASCII 以外のラテン文字も対象にする"
+
+#: src/pangu.h
+msgid "Space outside paired quotes"
+msgstr "対になった半角引用符の外側にスペースを挿入"

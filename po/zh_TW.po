@@ -76,3 +76,39 @@ msgstr "直接輸入時也參考應用程式中的既有文字（在 Vim 等模�
 #: src/pangu.h
 msgid "Insert spaces inside committed text"
 msgstr "在輸入法提交的文字內部也加空格"
+
+#: src/pangu.h
+msgid "Enable Pangu"
+msgstr "啟用盤古"
+
+#: src/pangu.h
+msgid "Excluded applications (exact program names)"
+msgstr "停用外掛的應用程式（精確比對程式名稱）"
+
+#: src/pangu.h
+msgid "Skip next commit"
+msgstr "略過下一次送出文字"
+
+#: src/pangu.h
+msgid "Protect links, paths, Markdown and hashtags"
+msgstr "保護連結、路徑、Markdown 和主題標籤"
+
+#: src/pangu.h
+msgid "Space around letters"
+msgstr "在字母與中日韓文字之間加空格"
+
+#: src/pangu.h
+msgid "Space around digits"
+msgstr "在數字與中日韓文字之間加空格"
+
+#: src/pangu.h
+msgid "Space around ASCII symbols"
+msgstr "在半形符號與中日韓文字之間加空格"
+
+#: src/pangu.h
+msgid "Include non-ASCII Latin letters"
+msgstr "包含非 ASCII 拉丁字母"
+
+#: src/pangu.h
+msgid "Space outside paired quotes"
+msgstr "在成對半形引號外側加空格"

@@ -18,7 +18,6 @@
 #include <fcitx-utils/key.h>
 #include <fcitx-utils/log.h>
 #include <fcitx-utils/standardpaths.h>
-#include <fcitx-utils/testing.h>
 #include <fcitx-utils/utf8.h>
 #include <fcitx/addonmanager.h>
 #include <fcitx/inputcontext.h>
@@ -28,6 +27,7 @@
 #include <fcitx/instance.h>
 
 #include <cstdlib>
+#include <filesystem>
 #include <functional>
 #include <iostream>
 #include <map>
@@ -273,6 +273,7 @@ public:
         case FcitxKey_Delete: return 119;
         case FcitxKey_F1: return 67;
         case FcitxKey_F2: return 68;
+        case FcitxKey_F8: return 74;
         default: break;
         }
         auto it = table.find(Key::keySymToUnicode(sym));
@@ -541,7 +542,11 @@ void setPanguConfig(const std::map<std::string, std::string> &values) {
 }
 
 void defaultConfig() {
-    setPanguConfig({{"Insert space when typing directly", "True"},
+    setPanguConfig({{"Enabled", "True"}, {"ExcludedApps/0", ""},
+                    {"SkipKey/0", ""}, {"Digits", "True"},
+                    {"SmartQuotes", "False"}, {"ExtendedLatin", "False"},
+                    {"ProtectStructured", "True"},
+                    {"Insert space when typing directly", "True"},
                     {"Use surrounding text for directly typed keys", "False"},
                     {"Insert spaces inside committed text", "True"}});
 }
@@ -869,13 +874,26 @@ void testShortcutsAndModifiers() {
                  pinyin(c, "zhongwen");
                  engine.chinese = false;
                  c.press(Key(FcitxKey_Shift_L));
-                 // Caps Lock on: Shift+a gives "a" (XKB semantics).
-                 c.press(Key(FcitxKey_Caps_Lock));
-                 c.press(SimClient::keyFor(U'A'));
-                 c.press(Key(FcitxKey_Caps_Lock));
+                 c.press(SimClient::keyFor(U'a'));
                  c.press(SimClient::keyFor(U'B'));
              },
              "中文 aB");
+    runOnAll("caps lock preserves the supplied keysym",
+             [](SimClient &client) {
+                 pinyin(client, "zhongwen");
+                 engine.chinese = false;
+                 client.press(Key(FcitxKey_Caps_Lock));
+                 client.press(Key(FcitxKey_A, KeyState::CapsLock));
+                 client.press(Key(FcitxKey_Caps_Lock));
+             }, "中文 A");
+    runOnAll("shift with caps lock", [](SimClient &client) {
+        pinyin(client, "zhongwen");
+        engine.chinese = false;
+        client.press(Key(FcitxKey_Caps_Lock));
+        client.press(Key(FcitxKey_a, KeyStates{KeyState::CapsLock, KeyState::Shift}));
+        client.press(Key(FcitxKey_Caps_Lock));
+        client.press(SimClient::keyFor(U'B'));
+    }, "中文 aB");
     runOnAll("ctrl shortcut resets",
              [](SimClient &c) {
                  pinyin(c, "zhongwen");
@@ -932,7 +950,10 @@ void testOrderAndKeys() {
 
 void testExcludedFields() {
     for (auto flag : {CapabilityFlag::Password, CapabilityFlag::Sensitive,
-                      CapabilityFlag::Url, CapabilityFlag::Email}) {
+                      CapabilityFlag::Url, CapabilityFlag::Email,
+                      CapabilityFlag::Digit, CapabilityFlag::Number,
+                      CapabilityFlag::Dialable, CapabilityFlag::Date,
+                      CapabilityFlag::Time, CapabilityFlag::Disable}) {
         currentTest = "excluded field " + std::to_string(
                                               static_cast<uint64_t>(flag));
         defaultConfig();
@@ -955,13 +976,104 @@ void testToggle() {
                 {"gtk", Report::BeforeKey, true});
     pinyin(c, "zhongwen");
     c.press(Key("Control+Shift+space"));
+    auto *pangu = gInstance->addonManager().addon("pangu");
+    CHECK(pangu != nullptr);
+    pangu->reloadConfig();
     english(c, "a");
     c.press(Key("Control+Shift+space"));
     // Ctrl resets the prediction; with surrounding the commit still works.
     pinyin(c, "zhongwen");
     CHECK_EQ(c.text(), "中文a 中文");
-    auto *pangu = gInstance->addonManager().addon("pangu");
-    CHECK(pangu != nullptr);
+    pangu->reloadConfig();
+    english(c, "x");
+    CHECK_EQ(c.text(), "中文a 中文 x");
+}
+
+void testPolicies() {
+    runOnAll("structured input across direct keys and commits",
+             [](SimClient &client) {
+                 pinyin(client, "zhongwen");
+                 english(client, "https://");
+                 pinyin(client, "zhongwen");
+                 english(client, ".com/");
+                 pinyin(client, "wen");
+                 client.commitString("，使用C++开发");
+             }, "中文 https://中文.com/文，使用 C++ 开发");
+    runOnAll("smart quotes across commits", [](SimClient &client) {
+        setPanguConfig({{"SmartQuotes", "True"}});
+        pinyin(client, "zhongwen");
+        english(client, "\"");
+        pinyin(client, "nihao");
+        english(client, "\"");
+        pinyin(client, "shijie");
+    }, "中文 \"你好\" 世界");
+    runOnAll("skip only one input method commit", [](SimClient &client) {
+        setPanguConfig({{"SkipKey/0", "Control+Shift+F8"}});
+        pinyin(client, "zhongwen");
+        client.press(Key("Control+Shift+F8"));
+        pinyin(client, "iphoneshouji");
+        pinyin(client, "iphoneshouji");
+    }, "中文iPhone手机 iPhone 手机");
+    runOnAll("excluded program", [](SimClient &client) {
+        setPanguConfig({{"ExcludedApps/0", "simapp"}});
+        pinyin(client, "iphoneshouji");
+        english(client, "x");
+        setPanguConfig({{"ExcludedApps/0", "sim"}});
+        client.reset();
+        client.commitString(" 中文A");
+    }, "iPhone手机x 中文 A");
+    runOnAll("skip survives direct input but not reset", [](SimClient &client) {
+        setPanguConfig({{"SkipKey/0", "Control+Shift+F8"}});
+        pinyin(client, "zhongwen");
+        client.press(Key("Control+Shift+F8"));
+        english(client, "x");
+        client.commitString("中文A");
+        client.press(Key("Control+Shift+F8"));
+        client.reset();
+        client.commitString(" 中文A");
+    }, "中文 x中文A 中文 A");
+    runOnAll("independent spacing options", [](SimClient &client) {
+        setPanguConfig({{"Digits", "False"}, {"ExtendedLatin", "True"}});
+        client.commitString("第3章café中文");
+        english(client, "1");
+    }, "第3章 café 中文1");
+    defaultConfig();
+    currentTest = "selection not stale";
+    SimClient client(gInstance->inputContextManager(),
+                     {"manual", Report::Manual, false});
+    client.setText("中");
+    client.commitString("A");
+    client.select(1, 3);
+    client.report();
+    client.commitString("文");
+    CHECK_EQ(client.text(), "中文");
+}
+
+void testPrivacyTransitions() {
+    defaultConfig();
+    for (const auto flag : {CapabilityFlag::Sensitive, CapabilityFlag::Password}) {
+        for (const auto source : {"key", "commit", "forward", "report"}) {
+            currentTest = std::string("excluded state: ") + source;
+            SimClient client(gInstance->inputContextManager(),
+                             {"manual", Report::Manual, false});
+            const auto initial = client.capabilityFlags();
+            client.commitString("a");
+            client.setCapabilityFlags(initial | flag);
+            if (std::string_view(source) == "key") {
+                english(client, "b");
+            } else if (std::string_view(source) == "commit") {
+                client.commitString("b");
+            } else if (std::string_view(source) == "forward") {
+                client.forwardKey(Key(FcitxKey_b));
+            } else {
+                client.pasteByApp("b");
+                client.report();
+            }
+            client.setCapabilityFlags(initial);
+            client.commitString("中文");
+            CHECK_EQ(client.text(), "ab中文");
+        }
+    }
 }
 
 void testCursorCommit() {
@@ -1050,7 +1162,17 @@ void testEngineEdits() {
         pinyin(c, "zhongwen");
         c.press(Key(FcitxKey_F2));
         pinyin(c, "zhongwen");
-        CHECK_EQ(c.text(), "中文x 中文");
+        CHECK_EQ(c.text(), "中文 x 中文");
+    }
+    currentTest = "engine forward without ordering guarantee";
+    {
+        engine = FakeEngine{};
+        SimClient client(gInstance->inputContextManager(),
+                         {"xim", Report::None, false});
+        pinyin(client, "zhongwen");
+        client.press(Key(FcitxKey_F2));
+        pinyin(client, "zhongwen");
+        CHECK_EQ(client.text(), "中文x 中文");
     }
 }
 
@@ -1084,6 +1206,18 @@ void testEditingKeys() {
 }
 
 void testLongText() {
+    currentTest = "long mixed text before selection";
+    defaultConfig();
+    {
+        SimClient client(gInstance->inputContextManager(),
+                         {"manual", Report::Manual, false});
+        const auto prefix = std::string(100000, 'x') + "𠀀中文";
+        client.setText(prefix + "abc末尾");
+        client.select(100006, 100003);
+        client.report();
+        client.commitString("A");
+        CHECK_EQ(client.text(), prefix + " A末尾");
+    }
     for (auto options : {ClientOptions{"gtk", Report::BeforeKey, true},
                          ClientOptions{"term", Report::None, true}}) {
         currentTest = "long text @" + options.name;
@@ -1153,6 +1287,8 @@ void runAll(Instance *instance) {
     testOrderAndKeys();
     testExcludedFields();
     testToggle();
+    testPolicies();
+    testPrivacyTransitions();
     testCursorCommit();
     testTypingDisabled();
     testFocus();
@@ -1166,10 +1302,22 @@ void runAll(Instance *instance) {
 } // namespace
 
 int main() {
-    setupTestingEnvironment(TESTING_BINARY_DIR,
-                            {TESTING_BINARY_DIR "/src",
-                             StandardPaths::fcitxPath("addondir")},
-                            {TESTING_BINARY_DIR "/test"});
+    char home[] = TESTING_BINARY_DIR "/test/profile-XXXXXX";
+    if (!mkdtemp(home)) {
+        return EXIT_FAILURE;
+    }
+    const auto addons = TESTING_BINARY_DIR "/src:" +
+                        StandardPaths::fcitxPath("addondir").string();
+    const auto data = TESTING_BINARY_DIR "/test:" +
+                      StandardPaths::fcitxPath("pkgdatadir", "testing").string();
+    setenv("SKIP_FCITX_PATH", "1", 1);
+    unsetenv("SKIP_FCITX_USER_PATH");
+    setenv("FCITX_CONFIG_HOME", home, 1);
+    setenv("FCITX_DATA_HOME", home, 1);
+    setenv("FCITX_ADDON_DIRS", addons.c_str(), 1);
+    setenv("FCITX_DATA_DIRS", data.c_str(), 1);
+    setenv("XDG_CONFIG_HOME", home, 1);
+    setenv("XDG_DATA_HOME", home, 1);
     if (const char *rule = std::getenv("PANGU_TEST_LOG")) {
         Log::setLogRule(rule);
     } else {
@@ -1187,6 +1335,7 @@ int main() {
         instance.exit();
     });
     instance.exec();
+    std::filesystem::remove_all(home);
 
     std::cout << checks << " checks, " << failures << " failures" << std::endl;
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;

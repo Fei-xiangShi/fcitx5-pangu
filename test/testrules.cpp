@@ -2,6 +2,7 @@
 
 #include <cstdlib>
 #include <iostream>
+#include <random>
 #include <string>
 
 using namespace fcitx::pangu;
@@ -50,7 +51,37 @@ void expectFormat(const std::u32string &text, char32_t previous,
 
 } // namespace
 
+void testProperties() {
+    std::mt19937 random(4321);
+    const std::u32string alphabet = U"中英中文文aZ/1`#~*_﹏\"':é（）+[]，。\\. -";
+    for (int round = 0; round < 10000; ++round) {
+        Rules rules;
+        rules.smartQuotes = round % 2;
+        rules.extendedLatin = round % 3;
+        std::u32string input;
+        for (auto remaining = random() % 60; remaining; --remaining) {
+            input += alphabet[random() % alphabet.size()];
+        }
+        const auto once = formatInsertion(input, 0, rules, true);
+        const auto twice = formatInsertion(once, 0, rules, true);
+        if (once != twice) {
+            expect(false, "idempotence: " + utf8(once) + " => " + utf8(twice));
+            return;
+        }
+        size_t offset = 0;
+        for (const auto ch : once) {
+            if (offset < input.size() && ch == input[offset]) {
+                ++offset;
+            } else {
+                expect(ch == ' ', "only insert spaces");
+            }
+        }
+        expect(offset == input.size(), "preserve input");
+    }
+}
+
 int main() {
+    testProperties();
     // Classification.
     for (char32_t c : std::u32string(U"中文한글ひらがなカタカナㄅ々〆〇ｱ𠀀𰀀𲎯")) {
         expect(isCJK(c), "isCJK " + utf8(std::u32string(1, c)));
@@ -124,6 +155,52 @@ int main() {
     expectFormat(U"", U'a', U"");
     // Idempotent.
     expectFormat(U" iPhone 手机", U'用', U" iPhone 手机");
+
+    expectFormat(U"请看https://例子.com/中文，使用C++开发", 0,
+                 U"请看 https://例子.com/中文，使用 C++ 开发");
+    expectFormat(U"/home/用户/文档 ~/文档/a ./代码/abc C:\\用户\\文档", 0,
+                 U"/home/用户/文档 ~/文档/a ./代码/abc C:\\用户\\文档");
+    expectFormat(U"中文**加粗**内容", 0, U"中文 **加粗** 内容");
+    expectFormat(U"用`变量A + 变量B`计算", 0, U"用 `变量A + 变量B` 计算");
+    expectFormat(U"#中文标签#和#话题#", 0, U"#中文标签# 和 #话题#");
+    expectFormat(U"使用C#开发", 0, U"使用 C# 开发");
+    expectFormat(U"#中文ABC标签#", 0, U"#中文ABC标签#");
+    expectFormat(U"葛\U000e0100A", 0, U"葛\U000e0100 A");
+    expectFormat(U"cafe\u0301很好", 0, U"cafe\u0301 很好");
+    expectFormat(U"前👩‍💻后", 0, U"前👩‍💻后");
+    Rules custom;
+    custom.noSpaceBeforeColon = false;
+    expectFormat(U"中;文:字,好", 0, U"中 ; 文 : 字, 好", true, custom);
+    custom = {};
+    custom.noSpaceBeforeTrailingComma = false;
+    expectFormat(U"中;文:字,好", 0, U"中; 文: 字 , 好", true, custom);
+    custom = {};
+    custom.extendedLatin = true;
+    expectFormat(U"咖啡café很好ＡＢＣ", 0, U"咖啡 café 很好ＡＢＣ", true, custom);
+    custom.smartQuotes = true;
+    expectFormat(U"我说\"你好\"啊", 0, U"我说 \"你好\" 啊", true, custom);
+    expectFormat(U"中文'ABC'中文", 0, U"中文 'ABC' 中文", true, custom);
+    custom.digits = false;
+    expectFormat(U"第3章A版", 0, U"第3章 A 版", true, custom);
+    custom.letters = false;
+    custom.symbols = false;
+    expectFormat(U"中文A字é中+文", 0, U"中文A字é中+文", true, custom);
+    custom = {};
+    custom.protectStructured = false;
+    expectFormat(U"/home/用户", 0, U"/home/ 用户", true, custom);
+    for (const auto &sample : {U"中文**加粗**内容", U"/home/用户/文档",
+                               U"请看https://例子.com/中文", U"#中文标签#",
+                               U"咖啡cafe\u0301很好", U"葛\U000e0100A"}) {
+        const std::u32string input(sample);
+        const auto expected = formatInsertion(input, 0, rules, true);
+        expect(formatInsertion(expected, 0, rules, true) == expected,
+               "idempotent: " + utf8(input));
+        for (size_t split = 1; split < input.size(); ++split) {
+            const auto first = formatInsertion(input.substr(0, split), 0, rules, true);
+            const auto rest = formatInsertion(input.substr(split), first, rules, true);
+            expect(first + rest == expected, "split: " + utf8(input));
+        }
+    }
 
     expect(containsControl(U"a\nb"), "control newline");
     expect(containsControl(U"a\tb"), "control tab");

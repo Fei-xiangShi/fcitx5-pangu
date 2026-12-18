@@ -1,13 +1,39 @@
 #include "tracker.h"
 
 #include <algorithm>
+#include <memory>
+#include <unicode/ubrk.h>
+#include <unicode/unistr.h>
 
 namespace fcitx::pangu {
+
+namespace {
+
+size_t lastClusterSize(const std::u32string &tail) {
+    if (tail.size() == 1 || (tail.back() >= 0x20 && tail.back() < 0x7f &&
+                             tail[tail.size() - 2] < 0x80)) {
+        return 1;
+    }
+    icu::UnicodeString text;
+    for (char32_t ch : tail) {
+        text.append(static_cast<UChar32>(ch));
+    }
+    UErrorCode status = U_ZERO_ERROR;
+    std::unique_ptr<UBreakIterator, decltype(&ubrk_close)> iterator(
+        ubrk_open(UBRK_CHARACTER, "root", text.getBuffer(), text.length(),
+                  &status), ubrk_close);
+    if (U_FAILURE(status)) {
+        return 0;
+    }
+    const auto start = ubrk_preceding(iterator.get(), text.length());
+    return start == UBRK_DONE ? 0 : text.countChar32(start, text.length() - start);
+}
+
+}
 
 void ContextTracker::reset() {
     current_ = State{};
     history_.clear();
-    hasSelection_ = false;
 }
 
 void ContextTracker::trim(State &state) const {
@@ -46,17 +72,23 @@ void ContextTracker::insert(const std::u32string &text) {
     }
     // A non-empty selection is replaced by the inserted text, the text
     // before the selection stays the same.
-    hasSelection_ = false;
-    current_.text += text;
-    current_.typed += text.size();
-    trim(current_);
+    current_.hasSelection = false;
+    if (text.size() > TailLimit) {
+        current_.text.assign(text, text.size() - TailLimit, TailLimit);
+        current_.typed = TailLimit;
+        current_.atStart = false;
+    } else {
+        current_.text += text;
+        current_.typed += text.size();
+        trim(current_);
+    }
     pushPrediction();
 }
 
 void ContextTracker::backspace() {
-    if (hasSelection_) {
+    if (current_.hasSelection) {
         // BackSpace removes the selection only.
-        hasSelection_ = false;
+        current_.hasSelection = false;
         pushPrediction();
         return;
     }
@@ -71,11 +103,13 @@ void ContextTracker::backspace() {
         pushPrediction();
         return;
     }
-    current_.text.pop_back();
-    if (current_.typed > 0) {
-        // The removed character is the newest one, i.e. a typed one if any.
-        --current_.typed;
+    const auto removed = lastClusterSize(current_.text);
+    if (!removed) {
+        reset();
+        return;
     }
+    current_.text.resize(current_.text.size() - removed);
+    current_.typed -= std::min(removed, current_.typed);
     if (current_.text.empty() && !current_.atStart) {
         current_ = State{};
     }
@@ -83,12 +117,13 @@ void ContextTracker::backspace() {
 }
 
 void ContextTracker::deleteForward() {
-    hasSelection_ = false;
+    current_.hasSelection = false;
     pushPrediction();
 }
 
 bool ContextTracker::matches(const State &reported, const State &predicted) {
-    if (!reported.known || !predicted.known) {
+    if (!reported.known || !predicted.known ||
+        reported.hasSelection != predicted.hasSelection) {
         return false;
     }
     const auto &a = reported.text;
@@ -109,6 +144,7 @@ void ContextTracker::surroundingUpdated(const std::u32string &before,
     State reported;
     reported.known = true;
     reported.atStart = atStart;
+    reported.hasSelection = hasSelection;
     reported.text = before;
     trim(reported);
 
@@ -124,7 +160,6 @@ void ContextTracker::surroundingUpdated(const std::u32string &before,
                 const auto typed = std::min(current_.typed, reported.text.size());
                 current_ = reported;
                 current_.typed = typed;
-                hasSelection_ = hasSelection;
                 history_.clear();
                 history_.push_back(current_);
             } else {
@@ -139,7 +174,6 @@ void ContextTracker::surroundingUpdated(const std::u32string &before,
         const auto typed = std::min(current_.typed, reported.text.size());
         current_ = reported;
         current_.typed = typed;
-        hasSelection_ = hasSelection;
         history_.push_back(current_);
         return;
     }
@@ -147,7 +181,6 @@ void ContextTracker::surroundingUpdated(const std::u32string &before,
     // Changed behind our back, or nothing to compare with: trust the client.
     current_ = reported;
     current_.typed = 0;
-    hasSelection_ = hasSelection;
     history_.clear();
     history_.push_back(current_);
 }
@@ -155,7 +188,7 @@ void ContextTracker::surroundingUpdated(const std::u32string &before,
 void ContextTracker::surroundingInvalidated() {
     // Keep our own prediction, but there is no anchor anymore.
     history_.clear();
-    hasSelection_ = false;
+    current_.hasSelection = false;
 }
 
 char32_t ContextTracker::lastChar() const {

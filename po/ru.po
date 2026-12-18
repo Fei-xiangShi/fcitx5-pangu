@@ -76,3 +76,39 @@ msgstr "Учитывать текст приложения при прямом �
 #: src/pangu.h
 msgid "Insert spaces inside committed text"
 msgstr "Вставлять пробелы внутри зафиксированного текста"
+
+#: src/pangu.h
+msgid "Enable Pangu"
+msgstr "Включить Pangu"
+
+#: src/pangu.h
+msgid "Excluded applications (exact program names)"
+msgstr "Исключённые приложения (точные имена программ)"
+
+#: src/pangu.h
+msgid "Skip next commit"
+msgstr "Пропустить следующую вставку текста"
+
+#: src/pangu.h
+msgid "Protect links, paths, Markdown and hashtags"
+msgstr "Защищать ссылки, пути, разметку Markdown и хештеги"
+
+#: src/pangu.h
+msgid "Space around letters"
+msgstr "Пробелы между латиницей и символами CJK"
+
+#: src/pangu.h
+msgid "Space around digits"
+msgstr "Пробелы между цифрами и символами CJK"
+
+#: src/pangu.h
+msgid "Space around ASCII symbols"
+msgstr "Пробелы между знаками ASCII и символами CJK"
+
+#: src/pangu.h
+msgid "Include non-ASCII Latin letters"
+msgstr "Включать латинские буквы вне ASCII"
+
+#: src/pangu.h
+msgid "Space outside paired quotes"
+msgstr "Пробелы снаружи парных кавычек"

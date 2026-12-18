@@ -76,3 +76,39 @@ msgstr ""
 #: src/pangu.h
 msgid "Insert spaces inside committed text"
 msgstr ""
+
+#: src/pangu.h
+msgid "Enable Pangu"
+msgstr ""
+
+#: src/pangu.h
+msgid "Excluded applications (exact program names)"
+msgstr ""
+
+#: src/pangu.h
+msgid "Skip next commit"
+msgstr ""
+
+#: src/pangu.h
+msgid "Protect links, paths, Markdown and hashtags"
+msgstr ""
+
+#: src/pangu.h
+msgid "Space around letters"
+msgstr ""
+
+#: src/pangu.h
+msgid "Space around digits"
+msgstr ""
+
+#: src/pangu.h
+msgid "Space around ASCII symbols"
+msgstr ""
+
+#: src/pangu.h
+msgid "Include non-ASCII Latin letters"
+msgstr ""
+
+#: src/pangu.h
+msgid "Space outside paired quotes"
+msgstr ""

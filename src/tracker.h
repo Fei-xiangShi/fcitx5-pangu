@@ -79,6 +79,7 @@ private:
     struct State {
         bool known = false;
         bool atStart = false;
+        bool hasSelection = false;
         std::u32string text;
         // How many trailing characters of |text| were produced through this
         // input context.
@@ -94,7 +95,6 @@ private:
     // history_.back() equals current_. Empty when no report can be trusted to
     // be anchored (e.g. after reset()).
     std::deque<State> history_;
-    bool hasSelection_ = false;
 };
 
 } // namespace fcitx::pangu

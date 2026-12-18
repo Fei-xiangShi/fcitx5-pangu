@@ -1,5 +1,6 @@
 # Pure logic, shared by the addon and the unit tests.
 add_library(pangu-core STATIC rules.cpp tracker.cpp)
+target_link_libraries(pangu-core PRIVATE ICU::uc)
 set_target_properties(pangu-core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(pangu-core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 

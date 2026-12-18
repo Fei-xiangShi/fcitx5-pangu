@@ -30,6 +30,10 @@ namespace fcitx {
 
 FCITX_CONFIGURATION(
     PanguConfig,
+    Option<bool> enabled{this, "Enabled", _("Enable Pangu"), true};
+    Option<std::vector<std::string>> excludedApps{
+        this, "ExcludedApps", _("Excluded applications (exact program names)")};
+    Option<KeyList> skipKey{this, "SkipKey", _("Skip next commit"), {}};
     Option<KeyList> hotkey{
         this, "Hotkey", _("Toggle Key"), {Key("Control+Shift+space")}};
     Option<bool> typing{this, "Insert space when typing directly",
@@ -42,6 +46,15 @@ FCITX_CONFIGURATION(
     Option<bool> formatCommitted{this, "Insert spaces inside committed text",
                                  _("Insert spaces inside committed text"),
                                  true};
+    Option<bool> protectStructured{this, "ProtectStructured",
+        _("Protect links, paths, Markdown and hashtags"), true};
+    Option<bool> letters{this, "Letters", _("Space around letters"), true};
+    Option<bool> digits{this, "Digits", _("Space around digits"), true};
+    Option<bool> symbols{this, "Symbols", _("Space around ASCII symbols"), true};
+    Option<bool> extendedLatin{this, "ExtendedLatin",
+        _("Include non-ASCII Latin letters"), false};
+    Option<bool> smartQuotes{this, "SmartQuotes",
+        _("Space outside paired quotes"), false};
     Option<bool> trailingSemiComma{this, "No space before the trailing comma",
                                    _("No space before the trailing comma"),
                                    true};
@@ -57,6 +70,7 @@ FCITX_CONFIGURATION(
 class PanguState final : public InputContextProperty {
 public:
     pangu::ContextTracker tracker;
+    bool skipNext = false;
 
     // The last key press that reached the client unhandled, used to recognize
     // the copy Fcitx re-forwards for clients with KeyEventOrderFix.
@@ -75,7 +89,14 @@ public:
 
     void resetTransient() {
         hasPassedKey = false;
+        passedKey = Key();
         passedChar = 0;
+    }
+
+    void reset() {
+        tracker.reset();
+        resetTransient();
+        skipNext = false;
     }
 };
 
@@ -85,15 +106,15 @@ class Pangu final : public AddonInstance {
         explicit ToggleAction(Pangu *parent) : parent_(parent) {}
 
         std::string shortText(InputContext *) const override {
-            return parent_->enabled_ ? _("Pangu enabled") : _("Pangu disabled");
+            return parent_->enabled() ? _("Pangu enabled") : _("Pangu disabled");
         }
         std::string icon(InputContext *) const override {
-            return parent_->enabled_ ? "fcitx-pangu-active"
+            return parent_->enabled() ? "fcitx-pangu-active"
                                      : "fcitx-pangu-inactive";
         }
 
         void activate(InputContext *ic) override {
-            parent_->setEnabled(!parent_->enabled_, ic);
+            parent_->setEnabled(!parent_->enabled(), ic);
         }
 
     private:
@@ -111,7 +132,7 @@ public:
     FCITX_ADDON_DEPENDENCY_LOADER(notifications, instance_->addonManager());
 
     void setEnabled(bool enabled, InputContext *ic);
-    bool enabled() const { return enabled_; }
+    bool enabled() const { return *config_.enabled; }
 
 private:
     enum class KeyKind {
@@ -130,6 +151,8 @@ private:
     static KeyKind classifyKey(const Key &key, char32_t *ch);
 
     bool shouldFormat(InputContext *ic) const;
+    bool spaceForKey(InputContext *ic, const Key &key, char32_t &ch);
+    void configChanged();
     pangu::Rules rules() const;
 
     void handleKeyEvent(KeyEvent &keyEvent);
@@ -140,7 +163,6 @@ private:
 
     PanguState *state(InputContext *ic) { return ic->propertyFor(&factory_); }
 
-    bool enabled_ = true;
     bool committingOwnText_ = false;
     Instance *instance_;
     PanguConfig config_;

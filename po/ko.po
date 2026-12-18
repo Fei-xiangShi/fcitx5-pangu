@@ -76,3 +76,39 @@ msgstr "직접 입력할 때 앱의 기존 텍스트도 참조 (Vim 같은 모�
 #: src/pangu.h
 msgid "Insert spaces inside committed text"
 msgstr "입력기가 확정한 문자열 내부에도 공백 삽입"
+
+#: src/pangu.h
+msgid "Enable Pangu"
+msgstr "Pangu 사용"
+
+#: src/pangu.h
+msgid "Excluded applications (exact program names)"
+msgstr "제외할 앱 (프로그램 이름과 정확히 일치)"
+
+#: src/pangu.h
+msgid "Skip next commit"
+msgstr "다음 입력 확정 건너뛰기"
+
+#: src/pangu.h
+msgid "Protect links, paths, Markdown and hashtags"
+msgstr "링크, 경로, Markdown 및 해시태그 보호"
+
+#: src/pangu.h
+msgid "Space around letters"
+msgstr "영문자와 한중일 문자 사이에 공백 삽입"
+
+#: src/pangu.h
+msgid "Space around digits"
+msgstr "숫자와 한중일 문자 사이에 공백 삽입"
+
+#: src/pangu.h
+msgid "Space around ASCII symbols"
+msgstr "ASCII 기호와 한중일 문자 사이에 공백 삽입"
+
+#: src/pangu.h
+msgid "Include non-ASCII Latin letters"
+msgstr "ASCII 이외의 라틴 문자 포함"
+
+#: src/pangu.h
+msgid "Space outside paired quotes"
+msgstr "쌍을 이루는 따옴표 바깥에 공백 삽입"
